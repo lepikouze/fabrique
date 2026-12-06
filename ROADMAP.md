@@ -38,6 +38,32 @@ spec and the plan first. A project page shows progress, and a budget caps the wh
 
 `Specification` `Plan` `Task list` `Chained jobs` `Human approval`
 
+### Jobs that wait for one another
+A request can wait for the merge of another job ("Wait for the merge of FAB-xx"): it shows as waiting, and the runner
+only takes it once that merge is done. If the job it waits for fails or is refused, it is blocked with a choice: start
+anyway, change the dependency, or cancel. When a job is already open on the same repo, the new request offers to wait
+for its merge; a repo can also be set to one job at a time. The ground for split requests and project mode.
+
+`Dependencies` `Waiting` `One job at a time`
+
+### Split a request into sub-jobs
+When it reads a request, the agent decides whether it fits in one job or should be split, for example when the work
+touches several independent areas or would go over the repo's size limit. A planner agent then writes the sub-jobs:
+for each one an objective, a "done when" and what it waits for (data model, then API, then interface, then end-to-end
+tests). Independent sub-jobs run side by side; the others wait for their dependencies.
+
+- **Approval set like the merge policy**, per repo: the split plan is proposed to a human, who can edit, merge or drop
+  sub-jobs before they start; or it starts on its own, within limits set in the settings (for example up to three
+  sub-jobs).
+- **Reviews at two levels**: each sub-job has its own small, focused review; then an overall review of the whole
+  change, by a strong model with the original request and the plan in front of it: interfaces between the pieces,
+  duplicates, the request's "done when". That overall review never merges on its own.
+- **Still open**: where the sub-jobs land. Either a shared feature branch with one final pull request to the main
+  branch, which stays untouched until the end; or pull requests straight to the main branch, simpler, but a failed
+  sub-job leaves the work half done there.
+
+`Planner` `Sub-jobs` `Dependencies` `Approval or automatic` `Overall review`
+
 ### Security audit of a repo
 A request of type "Security audit": read-only, like a study, nothing pushed. The agents follow a structured audit
 method: reconnaissance of the code and its trust boundaries, hunting waves by area, each candidate finding checked again
