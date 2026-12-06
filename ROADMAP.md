@@ -1,25 +1,43 @@
 # Roadmap
 
-What comes next in Fabrique. No date and no promised version: only a status.
+What comes next in Fabrique. No date and no promised version: only a horizon.
 
-- **Planned**: decided, coming in a future version.
-- **Under study**: likely, the shape is still open.
+- **Ongoing**: continuous work, on demand.
+- **Next**: small or medium, in the coming versions.
+- **Soon**: decided in principle, a few versions further.
+- **Later**: large pieces of work, built on what comes before.
 - **Idea**: up for discussion, may never happen.
 
 What ships leaves this page and moves to the [changelog](CHANGELOG.md).
 
 ![Roadmap](docs/img/roadmap.png)
 
-## Planned
+## Ongoing
 
 ### More languages
 The interface exists in English and in French, following the browser or chosen by each person; a job has its own
-language, in which the agents write. Spanish is next; other languages later, as needed. A new language is a catalogue
-to translate: the code and the instructions given to the agents are in English.
+language, in which the agents write. More languages come on demand, one at a time: Spanish and Italian next. A new
+language is a catalogue to translate: the code and the instructions given to the agents are in English.
 
-`Spanish` `Catalogue per language`
+`Spanish` `Italian` `Catalogue per language` `On demand`
 
-## Under study
+## Next
+
+### House rules
+A rules file specific to each repo (conventions, things not to do, architecture choices), read by the agents and by
+the reviewers. Optional: a repo without rules works as today. One place that both agents read (Claude Code and Codex
+each look for their own file today), the reviewers given the same rules so that they judge against them, and, if
+wanted, team rules set in the dashboard for every repo.
+
+`Conventions` `Reviews` `Per repo` `Optional`
+
+### Jobs that wait for one another
+A request can wait for the merge of another job ("Wait for the merge of FAB-xx"): it shows as waiting, and the runner
+only takes it once that merge is done. If the job it waits for fails or is refused, it is blocked with a choice: start
+anyway, change the dependency, or cancel. When a job is already open on the same repo, the new request offers to wait
+for its merge; a repo can also be set to one job at a time. The ground for split requests and project mode.
+
+`Dependencies` `Waiting` `One job at a time`
 
 ### Live view of the model
 See what the model is writing while it writes: its thinking, its answer and the action it is preparing, live on the job
@@ -30,21 +48,32 @@ response.
 
 `Live` `Thinking` `Key gateway` `Any model server`
 
-### Project mode
-Build a whole application from one request. A request of type "Project" has the agent write a specification, a
-technical plan and an ordered list of tasks into the repo (`specs/`), in the spirit of spec-driven development. A human
-approves that pull request; Fabrique then creates one request per task and runs them in order, each job reading the
-spec and the plan first. A project page shows progress, and a budget caps the whole project.
+## Soon
 
-`Specification` `Plan` `Task list` `Chained jobs` `Human approval`
+### Confidential mode
+A request marked confidential only goes through a local model: nothing leaves for a remote provider.
 
-### Jobs that wait for one another
-A request can wait for the merge of another job ("Wait for the merge of FAB-xx"): it shows as waiting, and the runner
-only takes it once that merge is done. If the job it waits for fails or is refused, it is blocked with a choice: start
-anyway, change the dependency, or cancel. When a job is already open on the same repo, the new request offers to wait
-for its merge; a repo can also be set to one job at a time. The ground for split requests and project mode.
+`Local model` `Sensitive data`
 
-`Dependencies` `Waiting` `One job at a time`
+### Requests from Jira
+Same principle, starting from a labelled Jira ticket. The repo is chosen at approval time.
+
+`Jira Cloud` `Jira Data Center` `JQL`
+
+### Requests from an issue
+A `fabrique` label on a GitHub, GitLab or Forgejo issue creates an incoming request in the inbox. Nothing starts
+without a reviewer's approval. Fabrique then comments on the issue: job created, PR opened, merge.
+
+`GitHub` `GitLab` `Forgejo` `Label` `Human approval`
+
+### PostgreSQL
+PostgreSQL in addition to SQLite, for larger installations or several dashboard replicas. First step, with the next
+version: the test suite also runs on PostgreSQL in the CI, so that no new code depends on SQLite. Then the full
+support: documentation, chart, and a script that copies an existing SQLite database over.
+
+`PostgreSQL` `SQLite` `Migrations` `CI`
+
+## Later
 
 ### Split a request into sub-jobs
 When it reads a request, the agent decides whether it fits in one job or should be split, for example when the work
@@ -64,47 +93,41 @@ tests). Independent sub-jobs run side by side; the others wait for their depende
 
 `Planner` `Sub-jobs` `Dependencies` `Approval or automatic` `Overall review`
 
-### Security audit of a repo
-A request of type "Security audit": read-only, like a study, nothing pushed. The agents follow a structured audit
-method: reconnaissance of the code and its trust boundaries, hunting waves by area, each candidate finding checked again
-by a fresh verifier, then a report with confirmed findings, findings to validate and rejected ones, each with the file,
-the proof and the smallest fix. Runs in the job's disposable container, without network. Two depths: quick (one agent,
-the main risks) and full (several agents, capped by a budget). From the report, a human can file a fix request per
-finding in one click.
+### Project mode
+Build a whole application from one request. A request of type "Project" has the agent write a specification, a
+technical plan and an ordered list of tasks into the repo (`specs/`), in the spirit of spec-driven development. A human
+approves that pull request; Fabrique then creates one request per task and runs them in order, each job reading the
+spec and the plan first. A project page shows progress, and a budget caps the whole project.
 
-`Security` `Read-only` `Verified findings` `Report` `Fix requests`
+`Specification` `Plan` `Task list` `Chained jobs` `Human approval`
 
-### Requests from an issue
-A `fabrique` label on a GitHub, GitLab or Forgejo issue creates an incoming request in the inbox. Nothing starts
-without a reviewer's approval. Fabrique then comments on the issue: job created, PR opened, merge.
+## Ideas
 
-`GitHub` `GitLab` `Forgejo` `Label` `Human approval`
+### Other sources of requests
+A small API with a token so that other tools can file requests, which go through the same approval.
 
-### Requests from Jira
-Same principle, starting from a labelled Jira ticket. The repo is chosen at approval time.
+`API` `Token` `Human approval`
 
-`Jira Cloud` `Jira Data Center` `JQL`
+### Production signals
+A monitoring alert that proposes a fix request, to be approved like any other.
 
-### PostgreSQL
-PostgreSQL in addition to SQLite, for larger installations or several dashboard replicas.
+`Monitoring` `Alerts` `Human approval`
 
-`PostgreSQL` `SQLite` `Migrations`
+### Private package registries
+A repo that depends on internal packages (PyPI, npm, Maven or company Go modules) cannot be installed in a job
+without a credential, and no secret enters the container. As with model keys, a relay in the runner would add the
+credential and forward to the registry: the job would never see the secret.
 
-### Preview
-See a change running before deciding on the merge.
+`Private PyPI` `Private npm` `Maven` `Credentials outside the job`
 
-`Ephemeral environment` `Before the merge`
+### Mistral
+Mistral's API (Mistral Large, Devstral, Codestral) as a provider. It speaks the Chat Completions API: declared as a
+compatible provider with its key, it can already serve the reviewers and the check of a request when it is filed. The
+agent is the missing part, since Claude Code needs the Messages API and Codex the Responses API. Two possible ways:
+translate Messages to Chat Completions in the key gateway, or add Mistral's own coding agent as a third agent. Devstral
+served locally (llama.cpp, vLLM) is already usable today.
 
-### House rules
-A rules file specific to each repo (conventions, things not to do, architecture choices), read by the agents and by
-the reviewers.
-
-`Conventions` `Reviews` `Per repo`
-
-### Confidential mode
-A request marked confidential only goes through a local model: nothing leaves for a remote provider.
-
-`Local model` `Sensitive data`
+`Mistral` `Devstral` `Chat Completions` `Key gateway` `Agent`
 
 ### Memory per repo and queue
 Today every job has the same ceiling (4 GB) and the only safeguard is the number of jobs running in parallel. A repo
@@ -119,35 +142,25 @@ with end-to-end tests in a browser does not have the needs of a small service.
 
 `Memory` `Admission` `Queue` `OOM` `E2E tests`
 
-## Ideas
+### Security audit of a repo
+A request of type "Security audit": read-only, like a study, nothing pushed. The agents follow a structured audit
+method: reconnaissance of the code and its trust boundaries, hunting waves by area, each candidate finding checked again
+by a fresh verifier, then a report with confirmed findings, findings to validate and rejected ones, each with the file,
+the proof and the smallest fix. Runs in the job's disposable container, without network. Two depths: quick (one agent,
+the main risks) and full (several agents, capped by a budget). From the report, a human can file a fix request per
+finding in one click.
 
-### Mistral
-Mistral's API (Mistral Large, Devstral, Codestral) as a provider. It speaks the Chat Completions API: declared as a
-compatible provider with its key, it can already serve the reviewers and the check of a request when it is filed. The
-agent is the missing part, since Claude Code needs the Messages API and Codex the Responses API. Two possible ways:
-translate Messages to Chat Completions in the key gateway, or add Mistral's own coding agent as a third agent. Devstral
-served locally (llama.cpp, vLLM) is already usable today.
+This belongs to auditing more than to Fabrique: it is more likely to live in a dedicated audit tool.
 
-`Mistral` `Devstral` `Chat Completions` `Key gateway` `Agent`
+`Security` `Read-only` `Verified findings` `Report` `Fix requests`
 
 ### Stronger isolation
 Each job in a disposable virtual machine, on top of the container or the Pod.
 
 `Disposable VM` `Isolation`
 
-### Other sources of requests
-A small API with a token so that other tools can file requests, which go through the same approval.
+### Preview
+See a change running before deciding on the merge: for each pull request, the application is started in a temporary
+environment, with an address to open in the browser, then removed after the decision.
 
-`API` `Token` `Human approval`
-
-### Private package registries
-A repo that depends on internal packages (PyPI, npm, Maven or company Go modules) cannot be installed in a job
-without a credential, and no secret enters the container. As with model keys, a relay in the runner would add the
-credential and forward to the registry: the job would never see the secret.
-
-`Private PyPI` `Private npm` `Maven` `Credentials outside the job`
-
-### Production signals
-A monitoring alert that proposes a fix request, to be approved like any other.
-
-`Monitoring` `Alerts` `Human approval`
+`Ephemeral environment` `Before the merge`
