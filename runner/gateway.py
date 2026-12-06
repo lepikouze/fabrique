@@ -22,10 +22,18 @@ HOP = {"connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrad
        "content-length", "host", "authorization", "x-api-key", "accept-encoding"}
 
 
+def subscription(model):
+    """A Claude subscription model: its token goes to the unmodified Claude Code program of the job, never through here."""
+    return (model or {}).get("type") == "subscription"
+
+
 def upstream(model):
     """(provider root, authentication headers) for the job model; (None, None) if nothing to relay.
     A compatible local server WITHOUT a key (llama.cpp, vLLM) also goes through the gateway, without a header:
-    jobs thus never need to reach the model machine (it is not in the proxy allowlist)."""
+    jobs thus never need to reach the model machine (it is not in the proxy allowlist).
+    A Claude subscription token is NEVER relayed: Fabrique does not call a model with it (see agent.model_env)."""
+    if subscription(model):
+        return None, None
     typ = model.get("type") or ("anthropic" if model.get("provider") == "anthropic" else "compatible")
     key = model.get("key") or (config.ANTHROPIC_API_KEY if typ == "anthropic" else "")
     if not key:
@@ -226,12 +234,13 @@ def pick(ctx, model_id):
     Never a model other than those of the job: the received name only chooses between them."""
     models = [ctx.model] + [m for m in [getattr(ctx, "review_model", None), *(getattr(ctx, "review_models", None) or {}).values()]
                             if m and m is not ctx.model]
+    models = [m for m in models if not subscription(m)] or models   # never relayed: see upstream
     exact = next((m for m in models if m.get("id") == model_id), None)
     if exact:
         return exact
     if str(model_id or "").startswith("claude"):
-        return next((m for m in models if m.get("provider") == "anthropic"), ctx.model)
-    return ctx.model
+        return next((m for m in models if m.get("provider") == "anthropic"), models[0])
+    return models[0]
 
 
 SLOW_SECONDS = 120          # beyond, the model response is reported in the job log

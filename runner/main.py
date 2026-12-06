@@ -19,6 +19,7 @@ except ImportError:
             return t.format(**p) if p else t
 import json, logging, os, re, shutil, signal, subprocess, threading, time, stat
 from . import config, executor, messages, review
+from .security_check import redact
 from .texts import W
 from .agent import Run, base_env, runner_for
 from .executor import as_agent, kill_agent_leftovers
@@ -46,6 +47,8 @@ class Ctx:
         self.repo_dir, self.home = os.path.join(self.dir, "repo"), os.path.join(self.dir, "home")
         self.question = self.decision = self.gave_up = self.run = None
         self.review_fixed = False
+        self.secrets = 0              # secrets found in the job's commits (security check), asked to fix once
+        self.secrets_fixed = False
         self.asked_opinion = False
         self.stages = set()
         self.watchdog_min = int((item.get("limits") or {}).get("watchdog_min") or 10)
@@ -533,9 +536,15 @@ class Runner:
 
     def prepare(self, ctx, fresh, onboarding=False, branch=False):
         # Without a relayable key, no point in cloning, starting a container, and replaying the installation.
-        from .gateway import uses_gateway
+        from .gateway import uses_gateway, subscription
         reviewers = [ctx.review_model, *ctx.review_models.values()]
         for m in (ctx.model, *reviewers):
+            if subscription(m):
+                if not m.get("key"):
+                    raise Failed(M("no token for the Claude subscription model {id}: enter it in Settings → Agents and models", id=m.get('id')))
+                if not m.get("token_visible"):
+                    raise Failed(M("the Claude subscription token would be readable by the agent's commands, which its provider does not accept: tick the box in Settings → Agents and models, or use an API key"))
+                continue
             if m.get("provider") == "anthropic" and not uses_gateway(m) and not (m is not ctx.model and review.mode(m) == "direct"):
                 raise Failed(M("no API key for the Anthropic model {id}: enter it in Settings → Agents and models (or ANTHROPIC_API_KEY on the runner)", id=m.get('id')))
         if fresh and os.path.isdir(ctx.dir):
@@ -1020,7 +1029,7 @@ class Runner:
             p = job(ctx, cmd, timeout=config.CHECK_TIMEOUT, check=False)
             ok, txt = p.returncode == 0, (p.stdout + p.stderr)[-6000:]
             out.append({"name": name.capitalize(), "command": cmd, "ok": ok, "duration_ms": int((time.time() - t) * 1000), "output": f"$ {cmd}\n{txt}"})
-        sec = self.security(ctx)
+        sec = self.security(ctx, sha)
         if sec:
             out.append(sec)
         net = self.network(ctx)
@@ -1031,10 +1040,13 @@ class Runner:
         self.settle(ctx)   # a check can call the model with the job token: this expense counts
         return sha, out
 
-    def security(self, ctx):
+    def security(self, ctx, sha):
         """Security check of everything the job has changed (hardcoded secrets, packages that are missing or just published),
-        inside the job container. For information: always "ok", with warn when there are alerts. A job
-        image without the script (old version): no line."""
+        inside the job container, plus the keys the runner handed to the job, looked for by their exact value in the
+        verified commits. For information: always "ok", with warn when there are alerts; a secret gets one round of
+        fixes before the PR (finish) and keeps the job from merging on its own (dashboard gates), it never fails the job.
+        A job image without the script (old version): no line."""
+        ctx.secrets = 0
         if not re.fullmatch(r"[0-9a-f]{7,40}", self.fork(ctx) or ""):
             return None
         t = time.time()
@@ -1044,9 +1056,39 @@ class Runner:
         if p.returncode or not mark:
             return None
         txt, alerts = txt[:mark.start()].rstrip(), int(mark.group(1))
+        sm = re.search(r"\nfabrique-secrets: (\d+)\s*\Z", txt)
+        if sm:
+            txt, ctx.secrets = txt[:sm.start()].rstrip(), int(sm.group(1))
+        if self.handed_keys_in(ctx, sha):
+            ctx.secrets += 1
+            alerts += 1
+            txt += "\n" + M("  ⚠ a key Fabrique handed to the job (Claude subscription token) appears in its commits: remove it from the history.")
+            head = str(M("Security check: {alerts} alert(s)", alerts=alerts))
+            txt = head + txt[len(txt.split("\n", 1)[0]):]
         ctx.security_report = txt    # transmitted to the security reviewer as clues to check (review.prompts)
         return {"name": SECURITY_CHECK, "kind": "security", "command": M("security_check.py diff (information, does not block)"), "ok": True,
                 "warn": alerts > 0, "duration_ms": int((time.time() - t) * 1000), "output": txt[-6000:]}
+
+    @staticmethod
+    def handed_keys(ctx):
+        """Keys the runner put in the job's environment: only a Claude subscription token, the API keys stay in the
+        key gateway. Every model of the job counts (agent and reviewers)."""
+        models = [ctx.model, getattr(ctx, "review_model", None), *(getattr(ctx, "review_models", None) or {}).values()]
+        return sorted({m["key"] for m in models if isinstance(m, dict) and m.get("type") == "subscription" and len(m.get("key") or "") >= 16})
+
+    def handed_keys_in(self, ctx, sha):
+        """True if a key handed to the job is in its commits (contents or messages), read in the runner mirror. The value is
+        never displayed."""
+        keys = self.handed_keys(ctx)
+        if not keys:
+            return False
+        try:
+            out = mgit(ctx, ["log", "-p", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%B", f"{self.fork(ctx)}..{sha}"],
+                       check=False, timeout=120).stdout or ""
+        except Exception as e:
+            log.warning("%s: commits not searched for the handed keys (%s)", ctx.ref, type(e).__name__)
+            return False
+        return any(k in out for k in keys)
 
     def network(self, ctx):
         """Network egress of the job since its start (egress proxy log): what passed, what the allowlist
@@ -1237,6 +1279,16 @@ class Runner:
                 if not self.agent(ctx, messages.fix_checks([c for c in checks if not c["ok"]]), resume=ctx.job.get("session_id")):
                     return
                 continue
+            if ctx.secrets and not ctx.secrets_fixed:
+                # A secret in the commits: one round to take it out of the history before the PR. Never a failure: what is
+                # left is shown in the PR and keeps it from merging on its own.
+                ctx.secrets_fixed = True
+                ctx.attempt += 1
+                self.panel.event(ctx.ref, type="stage", stage="implementing", summary=M("Secret in the job's commits: one round to remove it before the PR."),
+                                 status=M("Remove the secret"))
+                if not self.agent(ctx, messages.fix_secrets(getattr(ctx, "security_report", "")), resume=ctx.job.get("session_id")):
+                    return
+                continue
             verdicts = self.reviews(ctx, sha, base)
             blocking = [r for r in verdicts if r["verdict"] == "blocking"]
             if blocking and not ctx.review_fixed:
@@ -1275,9 +1327,15 @@ class Runner:
                 + W(ctx, "\n\nOpened by Fabrique. The merge decision belongs to the dashboard."))
         if ctx.cancelled:
             raise Cancelled
+        # Last control before the PR: no known token, nor key handed to the job, in its text (request, opinion, reviews).
+        keys = self.handed_keys(ctx)
+        (title, t1), (body, t2) = redact(title, keys), redact(body, keys)
+        if t1 + t2:
+            self.panel.event(ctx.ref, type="log", kind="runner", message=M("{n} secret(s) removed from the PR text before it was opened", n=t1 + t2))
         n = self.git(ctx).open_pr(ctx.repo["slug"], ctx.branch, ctx.repo["default_branch"], f"[{ctx.ref}] {title}", body)
         res = self.panel.event(ctx.ref, type="pr", number=n, url=self.git(ctx).pr_url(ctx.repo["slug"], n), files=files, additions=add,
                                deletions=rem, generated=generated_lines(ctx, base, sha), attempts=attempt, tests_changed=tests_changed(ctx, base, sha),
+                               secrets=ctx.secrets,
                                **({"recipe": ctx.recipe} if ctx.onboarding else {})) or {}
         self.comment(ctx, n, res)
         self.panel.event(ctx.ref, type="intent_done", note=f"PR #{n}", attempts=attempt)

@@ -79,17 +79,17 @@
   </section>
   <section class="box">
    <h2>Model providers</h2>
-   <p class="muted">Declare a provider, paste its key, then tick the models to offer: the list comes from the provider itself. Keys are write-only: encrypted in the database, never shown again, passed to the runner only (its key gateway keeps them; the job's container never sees them).</p>
+   <p class="muted">Declare a provider, paste its key, then tick the models to offer: the list comes from the provider itself. Keys are write-only: encrypted in the database, never shown again, passed to the runner only (its key gateway keeps them; the job's container never sees them, except a Claude subscription token: Claude Code reads it inside the job).</p>
    {% if not secret_key_set %}<div class="callout c-amber"><b class="ct">Master key missing</b><p>The FABRIQUE_SECRET_KEY variable is not set: an API key cannot be stored (a local server without a key is still possible).</p></div>{% endif %}
-   <table class="tbl"><thead><tr><th>Provider</th><th>Type</th><th>Address</th><th>Key</th><th>Models</th><th></th></tr></thead><tbody>
+   <table class="tbl"><thead><tr><th>Provider</th><th>Type and address</th><th>Key</th><th>Models</th><th></th></tr></thead><tbody>
    {% for p in provs %}{% set n = models|selectattr('provider_id', 'equalto', p.id)|list|length %}
-    <tr><td><b>{{ p.name }}</b> <span class="mono muted">{{ p.id }}</span></td><td>{{ ptypes[p.type][0] }}</td><td class="mono muted">{{ p.base_url }}{% if p.type == 'compatible' and p.effort %}<br><small>effort: {{ p.effort }}</small>{% endif %}</td>
+    <tr><td><b>{{ p.name }}</b> <span class="mono muted">{{ p.id }}</span></td><td>{{ ptypes[p.type][0] }}<br><small class="mono muted brk">{{ p.base_url }}{% if p.type == 'compatible' and p.effort %}<br>effort: {{ p.effort }}{% endif %}</small></td>
      <td>{% if p.has_key %}<span class="ok">set</span>{% elif p.type == 'compatible' %}<span class="muted">none</span>{% else %}<span class="bad">missing</span>{% endif %}</td>
      <td>{{ n }}</td>
-     <td class="actions"><a class="btn sm" href="/settings?tab=agents&load={{ p.id }}#models">Choose the models</a>
+     <td class="actions wrap"><div><a class="btn sm" href="/settings?tab=agents&load={{ p.id }}#models">Choose the models</a>
       <a class="btn sm" href="/settings?tab=agents&edit={{ p.id }}#provider">Edit</a>
-      <form method="post" action="/settings/providers"><input type="hidden" name="action" value="remove"><input type="hidden" name="pid" value="{{p.id}}"><button class="btn sm ghostb" aria-label="Remove {{p.name}}">Remove</button></form></td></tr>
-   {% else %}<tr><td colspan="6" class="muted">No provider.</td></tr>{% endfor %}
+      <form method="post" action="/settings/providers"><input type="hidden" name="action" value="remove"><input type="hidden" name="pid" value="{{p.id}}"><button class="btn sm ghostb" aria-label="Remove {{p.name}}">Remove</button></form></div></td></tr>
+   {% else %}<tr><td colspan="5" class="muted">No provider.</td></tr>{% endfor %}
    </tbody></table>
    {% if load_pid %}{% set lp = provs|selectattr('id', 'equalto', load_pid)|first %}
    <div class="box sub" id="models">
@@ -129,6 +129,12 @@
     <label for="p-key">API key <small class="muted">{% if edit and edit.has_key %}a key is set: leave empty to keep it, or paste a new one to replace it{% else %}write-only; optional for a local server{% endif %}</small></label>
     <input id="p-key" name="key" type="password" maxlength="400" class="mono" autocomplete="new-password" spellcheck="false" placeholder="{{ '•••••••• (key set)' if edit and edit.has_key else '' }}">
     {% if edit and edit.has_key %}<label class="check-row"><input type="checkbox" name="clear_key" value="1"> Delete the stored key</label>{% endif %}
+    <div data-only-type="subscription" {% if not edit or edit.type != 'subscription' %}hidden{% endif %}>
+     <p class="muted small">Claude Code only. Paste the token printed by <code>claude setup-token</code>, on your own account (Pro, Max, Team or Enterprise plan). It only goes to the Claude Code program of a job: Fabrique never calls a model with it, so a subscription model neither translates, nor checks requests, nor works with Codex.</p>
+     <label class="check-row"><input type="checkbox" name="token_visible" value="1" {{ 'checked' if edit and edit.token_visible }}> The agent's commands can read the token: I accept it</label>
+     <p class="muted small">Claude Code hides the token from the commands it runs only inside a sandbox that a hardened job container cannot create. A repo with hostile content could then lead the agent to read it and send it out through an allowed address. The token only gives access to the models (inference), not to the account. Without this box, jobs with this model are refused. A subscription is personal: do not use it to run the jobs of other people.</p>
+     <p class="muted small">Jobs then reach Anthropic directly: add <code>^api\.anthropic\.com$</code> to the egress proxy allowlist (<code>PROXY_ALLOW</code>). The usage counts against the plan's limits, shared with the account's other Claude sessions; it is not counted in dollars nor held to the job budget.</p>
+    </div>
     <div data-only-type="compatible" {% if not edit or edit.type != 'compatible' %}hidden{% endif %}>
      <label for="p-effort">Effort level <small class="muted">local servers only: how long the model thinks before each action</small></label>
      <select id="p-effort" name="effort">{% for k, v in efforts.items() %}<option value="{{k}}" {{ 'selected' if (edit.effort if edit and 'effort' in edit else 'medium') == k }}>{{ v }}</option>{% endfor %}</select>

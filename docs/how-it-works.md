@@ -87,6 +87,7 @@ job waits and retries by itself.
 | First attempt | no new attempt was needed |
 | Protected paths | no protected file is touched (migrations, authentication, CI, `Dockerfile`, `.env*`, recipe…) |
 | Size | the diff stays under the repo's limit (300 lines by default) |
+| No secret | the security check found no secret in the job's commits |
 | Agent's opinion | the agent says it is confident |
 
 | Repo policy | Effect |
@@ -217,7 +218,10 @@ Two lightweight checks, with no AI model, run by `runner/security_check.py` in t
 
 - **Hard-coded secrets**, with [Betterleaks](https://github.com/betterleaks/betterleaks). Validating secrets against
   the services concerned stays disabled: nothing leaves the container. In test folders and files, generic rules (dummy
-  passwords) are ignored; a recognised real token is still reported everywhere.
+  passwords) are ignored; a recognised real token is still reported everywhere. Fabrique also recognises well-known
+  token formats itself (Anthropic, OpenAI, GitHub, GitLab, AWS, Slack, private keys), whatever Betterleaks' rules, in the
+  files, in the lines each commit adds and in the commit messages: a token added then removed is still in the pushed
+  branch, so the whole history counts.
 - **Packages that do not exist or were only just published**: every package **added** to `requirements*.txt`,
   `pyproject.toml`, `package.json` or `go.mod` is looked up on its public registry (PyPI, npm, Go proxy), through the
   job's egress proxy. Not found: a misspelt name, or one made up by the model. Published less than 30 days ago:
@@ -229,8 +233,16 @@ agent receives the message and fixes it straight away; a “check” line is add
 no equivalent hook: for it, only the end-of-job check applies.
 
 **At the end of the job**: the runner reruns the check on all the job's commits. The result appears in the evidence
-(“Security” line) and, if there are alerts, under “To check before approving”. This check **does not block**: it
-informs the reviewer.
+(“Security” line) and, if there are alerts, under “To check before approving”. This check **never fails a job**:
+
+- a **secret** in the commits gets one round of fixes before the PR: the agent removes it from the code and from the
+  history of its own commits (not pushed yet). If one remains, the PR is still opened, and the “No secret” gate keeps
+  it from merging on its own;
+- a package alert informs the reviewer, nothing more.
+
+**Before the PR**: a known token found in the PR's title or description (the request, the agent's opinion, the
+reviews) is replaced by `[secret removed]`, and the job's activity says so. The dashboard does the same with every text
+it receives from a runner (the agent's opinion, notes, questions, study report, activity) and with the diff it keeps.
 
 ## Languages
 

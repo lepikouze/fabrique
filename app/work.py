@@ -6,6 +6,7 @@ jobs for which it holds an order. An expired lease (silent runner) puts the orde
 from .i18n import M, Msg
 import os, hashlib, re, secrets, time
 from sqlalchemy import and_, insert, or_, select, update
+from .redact import redact
 from . import config, db, diffview, jobs, notify, i18n
 
 LEASE = 600            # seconds; extended at each runner heartbeat
@@ -432,6 +433,8 @@ def evaluate(c, j, repo):
          "detail": M("none modified") if not diff.get("tests_changed") else M("modifies {files}", files=", ".join((diff.get("tests_changed") or [])[:4]))},
         {"key": "size", "name": M("Size"), "ok": size <= size_limit,
          "detail": M("{size} lines out of {size_limit}", size=size, size_limit=size_limit) + (M(" (lockfiles not counted: {n} lines)", n=gen) if gen else "")},
+        {"key": "secrets", "name": M("No secret"), "ok": not diff.get("secrets"),
+         "detail": M("none in the job's commits") if not diff.get("secrets") else M("{n} found by the security check", n=diff.get("secrets"))},
         {"key": "opinion", "name": M("Agent's opinion"), "ok": bool(d and d["confident"]), "detail": M("confident") if d and d["confident"] else M("not confident or no opinion")},
     ]
 
@@ -451,7 +454,7 @@ def _txt(v, n=2000):
     is, so that it is worded again in each reader's language; cutting it would turn it back into a plain sentence."""
     if isinstance(v, Msg) and len(v) <= max(n, 2000):
         return v
-    return str(v or "").strip()[:n]
+    return redact(str(v or "").strip())[:n]
 
 
 def _cut(v, n):
@@ -588,7 +591,7 @@ def report(runner, ref, ev):
             diff = {"files": [str(f)[:MAX_PATH] for f in raw[:MAX_FILES]], "truncated": len(raw) > MAX_FILES,
                     "additions": int(ev.get("additions") or 0), "deletions": int(ev.get("deletions") or 0),
                     "generated": max(0, int(ev.get("generated") or 0)),
-                    "tests_changed": [str(f)[:MAX_PATH] for f in tc[:50]]}
+                    "tests_changed": [str(f)[:MAX_PATH] for f in tc[:50]], "secrets": max(0, int(ev.get("secrets") or 0))}
             c.execute(update(db.jobs).where(db.jobs.c.id == jid).values(pr_number=n, pr_url=url, diff=diff, updated_at=t,
                                                                          attempts=max(1, int(ev.get("attempts") or 1))))
             j = db.one(c, select(db.jobs).where(db.jobs.c.id == jid))
@@ -636,7 +639,7 @@ def report(runner, ref, ev):
             # Repo whose code must not be copied here (repo setting): nothing is kept, even if a runner sends it
             # (setting changed during the job, runner modified). Accepted without error: the job continues.
             if jobs.repo_keeps_diff(rs.get("settings")):
-                text, cut = diffview.clip(ev["text"])
+                text, cut = diffview.clip(redact(ev["text"]))   # a token in the commits is not copied here either
                 vals = dict(sha=sha[:12], text=text, truncated=bool(cut or ev.get("truncated")), files=diffview.summary(text), at=t)
                 if db.one(c, select(db.diffs.c.job_id).where(db.diffs.c.job_id == jid)):
                     c.execute(update(db.diffs).where(db.diffs.c.job_id == jid).values(**vals))

@@ -140,7 +140,7 @@ REVIEW_PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 
 def mode(model):
-    if config.REVIEW_MODE != "direct":
+    if config.REVIEW_MODE != "direct" or model.get("type") == "subscription":   # subscription: through Claude Code only
         return "agent"
     if model.get("provider") == "anthropic":
         return "direct" if (model.get("key") or config.ANTHROPIC_API_KEY) else "agent"
@@ -298,7 +298,7 @@ def run(ctx, role, diff, transport=None, strict=False):
         log.warning("%s: review %s unreadable (%s)", ctx.ref, role, type(e).__name__)
         return unreadable(role, M("reviewer interrupted ({why})", why=type(e).__name__))
     verdict, summary, points, proof = parse(out.get("result", ""))
-    cost = 0.0 if local else float(out.get("total_cost_usd") or 0)
+    cost = 0.0 if local or rm.get("type") == "subscription" else float(out.get("total_cost_usd") or 0)
     if verdict == "undetermined":
         return unreadable(role, M("timed out") if p.returncode == 124 else CAUSE_NOJSON, cost)
     return {"role": role, "label": label, "verdict": verdict, "summary": summary, "points": points, "proof": proof, "cost": cost}

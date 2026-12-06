@@ -6,6 +6,30 @@ Notable changes to Fabrique, most recent first. The format follows
 
 Interface labels are quoted in French, as they appear on a French screen.
 
+## [0.8.11] - 2026-12-06
+
+Secrets in a job's work: recognised more widely, fixed before the PR, never merged on their own, never copied into the
+PR text. No database migration. Chart 0.5.11.
+
+### Changed
+- **Fabrique recognises well-known token formats itself** (Anthropic, OpenAI, GitHub, GitLab, AWS, Slack, private keys),
+  whatever Betterleaks' rules: on write, and at the end of the job in the files, in the lines each commit adds and in the
+  commit messages. The whole history of the job counts: a token added then removed is still in the pushed branch.
+- **A secret in the commits gets one round of fixes before the PR**: the agent is asked to remove it from the code and
+  from the history of its own commits. It never fails the job.
+- **New gate “No secret”**: a secret still in the commits after that round keeps the PR from merging on its own, and
+  “To check before approving” says what to do (close the PR and revoke the secret if it is real).
+
+### Security
+- **Known tokens never reach the PR text**: the runner replaces them with `[secret removed]` in the title and the
+  description before opening the PR, and says so in the job's activity.
+- **The dashboard stores no known token** from what a runner sends: the agent's opinion, notes, questions, study report,
+  activity and the diff it keeps.
+
+### Fixed
+- **Settings → Agents and models**: the providers table stays inside its frame. The address now sits under the type,
+  and the buttons wrap when room is short; “Remove” was pushed out of sight.
+
 ## [0.8.10] - 2026-11-26
 
 Nothing lost at a limit, reviewers that see the whole change, simpler profiles. After a day of real jobs on a local

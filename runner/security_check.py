@@ -20,6 +20,7 @@ except ImportError:
 import calendar, json, os, re, shutil, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
 
 ALERTS_LINE = "fabrique-alerts: "     # last line of the diff report, for the runner
+SECRETS_LINE = "fabrique-secrets: "   # line before it: how many of these alerts are secrets (the runner asks for a fix)
 YOUNG_DAYS = 30            # a package published more recently than this (in days) is flagged
 MAX_PACKAGES = 15          # beyond that, the following packages are not checked (and this is stated)
 TIMEOUT = 6                # seconds per registry request
@@ -45,6 +46,87 @@ def key_name_only(cwd, path, line):
     except OSError:
         pass
     return False
+
+# Tokens Fabrique recognizes itself, whatever Betterleaks' rules: the Claude subscription token (`sk-ant-oat01-…`, given
+# to the job's Claude Code) is not in them. Same list as app/redact.py, which removes them from the texts the dashboard
+# receives (a test checks that both lists are equal).
+TOKENS = [
+    ("anthropic-token", r"sk-ant-(?:oat|ort|api|admin|sid)\d{2}-[A-Za-z0-9_\-]{20,}"),
+    ("openai-key", r"sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_\-]{20,}T3BlbkFJ[A-Za-z0-9_\-]{20,}"),
+    ("github-token", r"(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})"),
+    ("gitlab-token", r"glpat-[A-Za-z0-9_\-]{20,}"),
+    ("aws-access-key", r"(?:AKIA|ASIA)[A-Z0-9]{16}"),
+    ("slack-token", r"xox[baprs]-[A-Za-z0-9\-]{10,}"),
+    ("private-key", r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----"),
+]
+TOKEN_RES = [(rule, re.compile(rx)) for rule, rx in TOKENS]
+REDACTED = "[secret removed]"
+
+
+def tokens_in(text):
+    """Rules of the known tokens present in a text (never the values)."""
+    return [rule for rule, rx in TOKEN_RES if rx.search(text or "")]
+
+
+def redact(text, values=()):
+    """The text with every known token, and every exact value given (keys handed to the job), replaced by
+    "[secret removed]". Returns (text, number of replacements)."""
+    t, n = str(text or ""), 0
+    for v in sorted({v for v in values if v and len(v) >= 16}, key=len, reverse=True):
+        n += t.count(v)
+        t = t.replace(v, REDACTED)
+    for _, rx in TOKEN_RES:
+        t, k = rx.subn(REDACTED, t)
+        n += k
+    return t, n
+
+
+def tokens_in_file(root, rel):
+    """[(file, line, rule)] for the known tokens of a file."""
+    out = []
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8", errors="replace") as f:
+            for i, text in enumerate(f, 1):
+                out += [(rel, i, rule) for rule in tokens_in(text)]
+    except OSError:
+        pass
+    return out
+
+
+def tokens_in_history(text):
+    """Known tokens in `git log -p --format=%x01%B` output: in the lines the commits add ([(file, line, rule)]) and in
+    the commit messages ([(None, 0, rule)]). The whole history counts, not only the final diff: a token added then
+    removed by a later commit is still in the pushed branch."""
+    out, path, line, in_msg = [], None, 0, False
+    for raw in (text or "").split("\n"):
+        if raw.startswith("\x01"):
+            in_msg, path, raw = True, None, raw[1:]
+        if raw.startswith("diff --git "):
+            in_msg = False
+            continue
+        if in_msg:
+            out += [(None, 0, rule) for rule in tokens_in(raw)]
+            continue
+        if raw.startswith("+++ "):
+            path = raw[6:] if raw.startswith("+++ b/") else None
+            continue
+        m = re.match(r"@@ -\d+(?:,\d+)? \+(\d+)", raw)
+        if m:
+            line = int(m.group(1))
+            continue
+        if raw.startswith("+") and path:
+            out += [(path, line, rule) for rule in tokens_in(raw[1:])]
+            line += 1
+        elif raw.startswith(" ") and path:
+            line += 1
+    return out
+
+
+def merge_findings(found, own):
+    """Betterleaks' findings plus Fabrique's own, one per place (a token both see is reported once)."""
+    places = {(p, l) for p, l, _ in found}
+    return sorted(set(found) | {(p, l, r) for p, l, r in own if (p, l) not in places}, key=lambda x: (x[0] or "", x[1], x[2]))
+
 
 # Recognized dependency files -> ecosystem
 MANIFESTS = [(re.compile(r"(^|/)requirements[^/]*\.(txt|in)$"), "pypi"), (re.compile(r"(^|/)pyproject\.toml$"), "pypi"),
@@ -230,7 +312,7 @@ def hook(stdin=sys.stdin, get=_get):
         return 0
     rel = os.path.relpath(full, root)
     found = []   # (key, message): the key survives line moves, so an alert already given is not given again
-    for path, line, rule in secrets(["dir", rel], root) or []:
+    for path, line, rule in merge_findings(secrets(["dir", rel], root) or [], tokens_in_file(root, rel)):
         found.append((f"{path}|{rule}|{_line_hash(root, path, line)}",
                       M("{path} line {line}: hard-coded secret (rule {rule}). Remove it and read it from an environment variable or the configuration; never copy its value, here or in a message.", path=path, line=line, rule=rule)))
     if ecosystem(rel):
@@ -285,13 +367,15 @@ def diff(base, cwd=".", get=_get):
         print(M("Security check: invalid base"))
         return 0
     lines, alerts = [], 0
-    found = secrets(["git", f"--log-opts={base}..HEAD", "."], cwd)
-    if found is None:
-        lines.append(M("Secrets: not checked (Betterleaks missing from the job image)."))
-    elif found:
+    leaks = secrets(["git", f"--log-opts={base}..HEAD", "."], cwd)
+    own = tokens_in_history(_git(["log", "-p", "--no-color", "--no-ext-diff", "--no-textconv", "--format=%x01%B", f"{base}..HEAD"], cwd))
+    found = merge_findings(leaks or [], own)
+    if found:
         alerts += len(found)
         lines.append(M("Hard-coded secrets:"))
-        lines += [M("  ⚠ {p} line {l} (rule {r})", p=p, l=l, r=r) for p, l, r in found]
+        lines += [M("  ⚠ {p} line {l} (rule {r})", p=p, l=l, r=r) if p else M("  ⚠ a commit message (rule {r})", r=r) for p, l, r in found]
+    elif leaks is None:
+        lines.append(M("Secrets: not checked (Betterleaks missing from the job image)."))
     else:
         lines.append(M("Secrets: none in the job's commits."))
     changed = [f for f in _git(["diff", "--name-only", "--no-renames", f"{base}..HEAD"], cwd).splitlines() if ecosystem(f)]
@@ -304,6 +388,7 @@ def diff(base, cwd=".", get=_get):
         lines.append(M("Packages: no dependency file changed."))
     head = M("Security check: {alerts} alert(s)", alerts=alerts) if alerts else M("Security check: nothing to report")
     print(head + "\n" + "\n".join(lines) + M("\n\nFor information: this check does not block the job."))
+    print(f"{SECRETS_LINE}{len(found)}")
     print(f"{ALERTS_LINE}{alerts}")     # read by the runner: the number of alerts, never taken from the wording above
     return 0
 

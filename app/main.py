@@ -1046,7 +1046,8 @@ async def settings_save(request: Request, section: str):
                     # The stored identifier (lowercase) leads to the model list: "Claude" typed, "claude" stored.
                     pid = providers.save(c, u["user"], pid, f.get("type", ""), f.get("name", ""), f.get("base_url", ""), f.get("key", ""),
                                          clear_key=f.get("clear_key") == "1", effort=f.get("effort", ""),
-                                         thinking=f.get("thinking"), review_tokens=f.get("review_tokens"))
+                                         thinking=f.get("thinking"), review_tokens=f.get("review_tokens"),
+                                         token_visible=f.get("token_visible") == "1")
                     if existed:
                         return back(url, ok=M("Provider changed."))
                     return back(f"/settings?tab=agents&load={pid}", ok=M("Provider saved: tick the models to offer."))

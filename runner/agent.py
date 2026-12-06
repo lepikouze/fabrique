@@ -46,8 +46,17 @@ def base_env(home, extra=None):
 def model_env(model, gateway=None, token=None):
     """Variables that select the model. The agent passes through the runner's key gateway with its job token:
     the real key never enters the container, and no other credential of the runner either."""
-    from .gateway import uses_gateway
+    from .gateway import uses_gateway, subscription
     local = model.get("provider") != "anthropic"
+    if subscription(model):
+        # Claude subscription: the token goes to the unmodified Claude Code program only, which reaches Anthropic itself
+        # (proxy allowlist: api.anthropic.com). Never relayed by the key gateway. Claude Code can hide it from the agent's
+        # commands only inside a bubblewrap sandbox, which a hardened job container cannot create: the scrub is off, and
+        # the admin has accepted that the commands can read the token (token_visible; otherwise Runner.prepare refuses).
+        if not model.get("key") or not model.get("token_visible"):
+            return {"ANTHROPIC_MODEL": model["id"]}, False   # refused by Runner.prepare
+        return {"CLAUDE_CODE_OAUTH_TOKEN": model["key"], "ANTHROPIC_MODEL": model["id"], "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB": "0",
+                "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"}, False
     if gateway and token and uses_gateway(model):
         env = {"ANTHROPIC_BASE_URL": gateway.rstrip("/") + "/m", "ANTHROPIC_API_KEY": token, "ANTHROPIC_MODEL": model["id"]}
         if local:
@@ -102,8 +111,13 @@ class Run:
     def extra_env(self):
         return {}
 
+    def _free(self):
+        """A subscription run costs nothing per job: Claude Code's total is an API equivalent, not money spent."""
+        from .gateway import subscription
+        return isinstance(self.ctx.model, dict) and subscription(self.ctx.model)
+
     def _price(self, u):
-        if self.local:
+        if self.local or self._free():
             return 0.0
         pin, pout, pcache = config.price(self.ctx.model["id"], self.ctx.model)
         return (u.get("input_tokens", 0) * pin + u.get("output_tokens", 0) * pout
@@ -171,7 +185,7 @@ class Run:
         elif t == "result":
             self.session_id = m.get("session_id") or self.session_id
             self.result = str(m.get("result") or "")[:4000]
-            if not self.local and m.get("total_cost_usd") is not None:
+            if not self.local and not self._free() and m.get("total_cost_usd") is not None:
                 self.cost = float(m["total_cost_usd"])
             if m.get("is_error") and not self.error:
                 # The result text contains the real cause ("API Error: 500 ..."): this is what is reported.

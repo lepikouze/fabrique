@@ -1148,3 +1148,62 @@ def test_a_merge_refused_every_time_fails_cleanly_and_can_be_approved_again(setu
     j = jobs.get(ADMIN, ref)
     assert j["stage"] == "failed" and "the Git host refused the merge after 2 attempts" in j["status_text"]
     assert "runner error" not in j["status_text"] and "PushRejected" in j["status_text"]
+
+
+# ---------- Secrets in the job's commits or in the PR text: never a failure ----------
+
+SUB_TOKEN = "sk-ant-oat01-" + "Zz9_" * 12     # dummy Claude subscription token
+
+
+def _fake_security(monkeypatch, found):
+    """The security check (job image script, absent here) replaced: `found` gives the number of secrets at each call."""
+    calls = []
+
+    def security(self, ctx, sha):
+        n = found[min(len(calls), len(found) - 1)]
+        calls.append(n)
+        ctx.secrets = n
+        ctx.security_report = f"Security check: {n} alert(s)\nHard-coded secrets:\n  ⚠ notebook.py line 2 (rule anthropic-token)" if n else ""
+        return {"name": rmain.SECURITY_CHECK, "kind": "security", "command": "security_check.py diff", "ok": True, "warn": n > 0,
+                "duration_ms": 1, "output": ctx.security_report or "Security check: nothing to report"}
+    monkeypatch.setattr(rmain.Runner, "security", security)
+    return calls
+
+
+def test_a_secret_gets_one_fix_round_then_the_pr_merges_normally(setup, repo, monkeypatch):
+    r, forge, panel = setup
+    calls = _fake_security(monkeypatch, [1, 0])
+    ref = jobs.create(REQ, "Réparer", "B", "", repo)
+    step(r, panel)
+    j = jobs.get(ADMIN, ref)
+    assert calls == [1, 0] and j["stage"] == "pr" and j["attempts"] == 2
+    lim = {l["key"]: l["ok"] for l in j["decision"]["limits"]}
+    assert lim["secrets"] and not lim["first_attempt"]
+    assert any("one round to remove it" in (t.get("summary") or "") for t in j["timeline"])
+
+
+def test_a_secret_left_after_the_round_opens_the_pr_but_never_merges_alone(setup, repo, monkeypatch):
+    r, forge, panel = setup
+    calls = _fake_security(monkeypatch, [1])
+    with db.tx() as c:
+        c.execute(update(db.repos).where(db.repos.c.id == repo).values(settings={"merge_policy": "confident"}))
+    ref = jobs.create(REQ, "Réparer", "B", "", repo)
+    step(r, panel)
+    j = jobs.get(ADMIN, ref)
+    assert len(calls) == 2 and j["stage"] == "pr" and j["merge_state"] == "ready" and not forge.merged   # opened, not failed
+    lim = {l["key"]: l for l in j["decision"]["limits"]}
+    assert not lim["secrets"]["ok"] and "1 found" in lim["secrets"]["detail"]
+    assert any(h["title"] == "Secret in the commits" for h in jobs.to_check(j))
+
+
+def test_the_pr_text_never_carries_a_token_and_the_dashboard_keeps_none(setup, repo, monkeypatch):
+    r, forge, panel = setup
+    _fake_security(monkeypatch, [0])
+    ref = jobs.create(REQ, "Réparer", f"ok() doit renvoyer True. Mon jeton : {SUB_TOKEN}", "", repo)
+    step(r, panel)
+    j = jobs.get(ADMIN, ref)
+    body = forge.prs[1]["body"]
+    assert SUB_TOKEN not in body and "[secret removed]" in body
+    assert any("removed from the PR text" in (e["message"] or "") for e in j["events"])
+    # a text the agent sends to the dashboard (activity, opinion, notes…) is stored without the token
+    assert SUB_TOKEN not in work._txt(f"jeton {SUB_TOKEN}", 4000) and "[secret removed]" in work._txt(SUB_TOKEN)

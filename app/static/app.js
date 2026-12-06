@@ -496,7 +496,9 @@ document.addEventListener("change", (e) => {
   if (e.target.matches("[data-provider-form] select[name=type]")) {
     const f = e.target.form, base = e.target.selectedOptions[0].dataset.base || "";
     const b = f.querySelector("[name=base_url]"); b.value = base; b.placeholder = base || "http://model-server:8080/v1";
-    const id = f.querySelector("[name=pid]"); if (!id.value) id.value = e.target.value === "compatible" ? "local" : e.target.value;
+    // The identifier follows the type while it is still the one proposed for the previous type (or empty).
+    const id = f.querySelector("[name=pid]"), auto = (v) => v === "compatible" ? "local" : v === "subscription" ? "claude-subscription" : v;
+    if (id && (!id.value || id.value === id.dataset.auto)) { id.value = auto(e.target.value); id.dataset.auto = id.value; }
     f.querySelectorAll("[data-only-type]").forEach((el) => { el.hidden = el.dataset.onlyType !== e.target.value; });
   }
 });

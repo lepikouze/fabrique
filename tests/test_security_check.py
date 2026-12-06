@@ -185,3 +185,59 @@ def test_a_setting_name_is_not_a_secret_and_an_alert_is_given_once(fake_betterle
     assert _hook(ws, "Edit", "settings.js")[0] == 0                    # the same line, moved down: still the same alert
     fake_betterleaks.write_text(json.dumps([{"File": "settings.js", "StartLine": 2, "RuleID": "stripe-access-token"}]))
     assert _hook(ws, "Edit", "settings.js")[0] == 2                    # a recognized token is never taken for a name
+
+
+# ---------- Tokens Fabrique recognizes itself (Claude subscription token…) ----------
+
+SUB = "sk-ant-oat01-" + "Ab3_" * 12          # format of a `claude setup-token` token (dummy value)
+
+
+def test_known_tokens_recognized_and_removed_without_betterleaks():
+    assert security_check.tokens_in(f"KEY = '{SUB}'") == ["anthropic-token"]
+    assert security_check.tokens_in("sk-ant-api03-" + "x" * 40) == ["anthropic-token"]
+    assert security_check.tokens_in("password = 'sk-ant-'") == []                 # a prefix alone is not a token
+    text, n = security_check.redact(f"see {SUB} and ghp_{'a' * 36}, also VALEUR-EXACTE-0123456789", ["VALEUR-EXACTE-0123456789", "court"])
+    assert n == 3 and SUB not in text and text.count("[secret removed]") == 3 and "VALEUR-EXACTE" not in text
+    assert security_check.redact("rien", ["court"]) == ("rien", 0)                # too short to be a key: never replaced
+
+
+def test_the_dashboard_removes_the_same_tokens():
+    from app import redact
+    assert redact.TOKENS == security_check.TOKENS and redact.REDACTED == security_check.REDACTED
+    assert SUB not in redact.redact(f"note {SUB}") and "[secret removed]" in redact.redact(SUB)
+
+
+def test_hook_flags_a_subscription_token_betterleaks_does_not_know(fake_betterleaks, tmp_path, monkeypatch):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    subprocess.run(["git", "init", "-q", str(ws)], check=True)
+    (ws / "config.py").write_text(f'TOKEN = "{SUB}"\n')
+    monkeypatch.setenv("FAB_WORKSPACE", str(ws))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.delenv("FAB_TOKEN", raising=False)
+    fake_betterleaks.write_text("[]")
+    code, msg = _hook(ws, "Write", "config.py")
+    assert code == 2 and "config.py line 1: hard-coded secret (rule anthropic-token)" in msg and SUB not in msg
+
+
+def test_diff_report_counts_tokens_in_contents_messages_and_history(fake_betterleaks, tmp_path, capsys):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    g = lambda *a: subprocess.run(["git", "-C", str(ws), "-c", "user.name=t", "-c", "user.email=t@t", *a], check=True, capture_output=True, text=True).stdout
+    g("init", "-q")
+    (ws / "a.py").write_text("x = 1\n")
+    g("add", "-A"); g("commit", "-qm", "base")
+    base = g("rev-parse", "HEAD").strip()
+    (ws / "a.py").write_text(f"x = 1\nTOKEN = '{SUB}'\n")
+    g("add", "-A"); g("commit", "-qm", "add")
+    (ws / "a.py").write_text("x = 1\n")                                        # removed again: still in the history
+    g("add", "-A"); g("commit", "-qm", f"clean up, it was {SUB}")
+    fake_betterleaks.write_text("[]")
+    security_check.diff(base, str(ws), get=registry({}))
+    out = capsys.readouterr().out
+    assert "a.py line 2 (rule anthropic-token)" in out and "a commit message (rule anthropic-token)" in out
+    assert out.startswith("Security check: 2 alert(s)\n") and "\nfabrique-secrets: 2\nfabrique-alerts: 2" in out and SUB not in out
+    # Betterleaks and Fabrique on the same line: one alert
+    fake_betterleaks.write_text(json.dumps([{"File": "a.py", "StartLine": 2, "RuleID": "anthropic-api-key", "Secret": "x"}]))
+    security_check.diff(base, str(ws), get=registry({}))
+    assert "\nfabrique-secrets: 2\n" in capsys.readouterr().out

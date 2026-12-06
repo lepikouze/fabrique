@@ -46,7 +46,8 @@ def model_id(c, j=None):
     if not offered(c):
         return ""
     from . import profiles
-    usable = {m["id"] for m in providers.models_with_provider(c)}
+    # A subscription model only works through Claude Code, in a job: it never translates.
+    usable = {m["id"] for m in providers.models_with_provider(c) if not providers.is_subscription(m)}
     glob = db.get_setting(c, "agents")[0] or {}
     names = [((j or {}).get("models") or {}).get("profile") or ""]
     candidates = []

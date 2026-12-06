@@ -543,6 +543,10 @@ details.ctx > summary .link { margin-left: 8px; font-weight: 400; font-size: 13p
 @media (max-width: 900px) { .status-line .pill, .tab-body .pill { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; } }
 /* Action cells: buttons and forms on the same line, vertically centered */
 .tbl td.actions form { margin: 0; } .tbl td.actions > * { align-items: center; } .tbl td.actions .btn { margin: 0; }
+/* Actions that can no longer fit on one line (narrow frame, long names): they wrap inside their cell instead of leaving the frame. */
+.tbl td.actions.wrap { white-space: normal; min-width: 140px; } .tbl td.actions.wrap > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.tbl td.actions.wrap > div > * { margin-left: 0; }
+.brk { overflow-wrap: anywhere; }   /* a long address may break anywhere rather than widen its table */
 /* Login: SSO highlighted, local login collapsed below */
 .auth-choices { display: grid; gap: 10px; margin-top: 18px; width: min(360px, 86vw); }
 .auth-choices .btn { margin-top: 0; }

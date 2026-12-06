@@ -15,7 +15,22 @@ from cryptography.fernet import Fernet, InvalidToken
 from . import config, db, prices
 
 TYPES = {"anthropic": ("Anthropic", "https://api.anthropic.com"), "openai": ("OpenAI", "https://api.openai.com/v1"),
-         "compatible": (M("OpenAI-compatible (llama.cpp, vLLM, Ollama)"), "")}
+         "compatible": (M("OpenAI-compatible (llama.cpp, vLLM, Ollama)"), ""),
+         "subscription": (M("Claude subscription"), "https://api.anthropic.com")}
+# Claude subscription: a token from `claude setup-token`, handed to the unmodified Claude Code program of a job and to
+# nothing else. Fabrique never calls a model with it (no model list, no test call, no translation, no request check,
+# no direct review) and the key gateway never relays it. Its models are Claude Code's aliases, which cannot collide
+# with the identifiers of an Anthropic API provider.
+# The agent's commands CAN read it: Claude Code hides a token from them only inside a bubblewrap sandbox, which a hardened
+# job container cannot create (no user namespaces). An admin accepts that explicitly (token_visible), or jobs are refused.
+SUBSCRIPTION_MODELS = [("opus", "Claude Opus · subscription"), ("sonnet", "Claude Sonnet · subscription"),
+                       ("haiku", "Claude Haiku · subscription")]
+KEYED = ("anthropic", "openai", "subscription")   # types that cannot work without a key
+
+
+def is_subscription(model):
+    """A model reached with a Claude subscription token: usable only by the Claude Code program of a job."""
+    return (model or {}).get("type") == "subscription" or (model or {}).get("provider_type") == "subscription"
 HARNESS_API = {"claude-code": "anthropic", "codex": "openai"}
 _ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 
@@ -74,7 +89,7 @@ def models_with_provider(c):
         pid = m.get("provider_id") or ("anthropic" if m.get("provider") == "anthropic" else next(
             (p["id"] for p in provs.values() if p["base_url"] == m.get("base_url")), ""))
         p = provs.get(pid) or {}
-        apis = m.get("apis") or (["anthropic"] if p.get("type") == "anthropic" else ["openai"] if p.get("type") == "openai"
+        apis = m.get("apis") or (["anthropic"] if p.get("type") in ("anthropic", "subscription") else ["openai"] if p.get("type") == "openai"
                                  else ["anthropic", "openai"])
         out.append(dict(m, provider_id=pid, provider_type=p.get("type", ""), apis=apis))
     return out
@@ -100,13 +115,15 @@ def runtime(c, model_id):
     provs, _ = db.get_setting(c, "providers")
     p = next((x for x in (provs or []) if x["id"] == m["provider_id"]), {})
     typ = m.get("provider_type") or ("anthropic" if m.get("provider") == "anthropic" else "compatible")
-    return {"id": m["id"], "provider": "anthropic" if typ == "anthropic" else "openai", "type": typ,
-            "base_url": (p.get("base_url") or m.get("base_url") or "") if typ != "anthropic" else "",
+    return {"id": m["id"], "provider": "anthropic" if typ in ("anthropic", "subscription") else "openai", "type": typ,
+            "base_url": (p.get("base_url") or m.get("base_url") or "") if typ not in ("anthropic", "subscription") else "",
             "key": unseal(p.get("key", "")), "apis": m["apis"], "effort": p.get("effort", "medium") if typ == "compatible" else "",
             "thinking_budget": p.get("thinking") if typ == "compatible" else None,
             "review_max_tokens": p.get("review_tokens") if typ == "compatible" else None,
+            "token_visible": bool(p.get("token_visible")) if typ == "subscription" else None,
             # Price sent with the model, so that the runner counts the job cost right (None: unknown, the runner's table).
-            "price": prices.resolve(c, m["id"], m, local=(typ == "compatible" and not p.get("key")))}
+            # A subscription costs nothing per job: the usage counts against the plan's limits, not in dollars.
+            "price": prices.resolve(c, m["id"], m, local=(typ == "compatible" and not p.get("key")) or typ == "subscription")}
 
 
 # ---------- modification ----------
@@ -114,13 +131,16 @@ def runtime(c, model_id):
 EFFORTS = {"": M("Server default"), "low": M("Low"), "medium": M("Medium"), "high": M("High"), "xhigh": M("Maximum")}
 
 
-def save(c, by, pid, typ, name, base_url, key, keep_key=True, clear_key=False, effort=None, thinking=None, review_tokens=None):
+def save(c, by, pid, typ, name, base_url, key, keep_key=True, clear_key=False, effort=None, thinking=None, review_tokens=None,
+         token_visible=None):
     """Creates or changes a provider; returns its identifier as stored (lowercase)."""
     pid, name, base_url = pid.strip().lower(), name.strip()[:80], (base_url.strip() or TYPES.get(typ, ("", ""))[1]).rstrip("/")
     if typ not in TYPES or not _ID.match(pid) or not name:
         raise Invalid(M("Invalid provider: identifier (lowercase letters, digits, hyphens), type and name."))
     if urlsplit(base_url).scheme not in ("http", "https") or not urlsplit(base_url).hostname:
         raise Invalid(M("Invalid address (http or https)."))
+    if typ == "subscription":
+        base_url = TYPES["subscription"][1]   # Claude Code reaches Anthropic itself: no address to choose
     if typ in ("anthropic", "openai") and not urlsplit(base_url).scheme == "https":
         raise Invalid(M("Official APIs are reached over https."))
     provs = [p for p in listing(c)]
@@ -154,8 +174,11 @@ def save(c, by, pid, typ, name, base_url, key, keep_key=True, clear_key=False, e
             raise Invalid(M("Reviewers' limit: a number of tokens between 1000 and 64000, or empty."))
         rtok = int(t) if t else None
     rtok = rtok if typ == "compatible" else None
+    # Subscription only: the admin accepts that the agent's commands can read the token (see SUBSCRIPTION_MODELS).
+    visible = bool((old or {}).get("token_visible")) if token_visible is None else bool(token_visible)
+    visible = visible if typ == "subscription" else None
     provs = [p for p in provs if p["id"] != pid] + [{"id": pid, "type": typ, "name": name, "base_url": base_url, "key": sealed, "effort": eff,
-                                                    "thinking": think, "review_tokens": rtok}]
+                                                    "thinking": think, "review_tokens": rtok, "token_visible": visible}]
     db.set_setting(c, "providers", [{k: v for k, v in p.items() if k != "has_key"} for p in provs], by)
     db.log_audit(c, by, M("Settings: model provider"), target=pid,
                  detail=f"{TYPES[typ][0]} · {base_url}" + (M(" · key replaced") if key.strip() else M(" · key deleted") if clear_key else ""))
@@ -172,7 +195,7 @@ def default_problem(c, harness=None, model=None):
     if not m:
         return M("Model “{mid}” is no longer offered: choose the default model in Settings → Agents and models.", mid=mid)
     p = next((x for x in listing(c) if x["id"] == m.get("provider_id")), None)
-    if p and p["type"] in ("anthropic", "openai") and not p.get("has_key"):
+    if p and p["type"] in KEYED and not p.get("has_key"):
         return (M("The selected model ({name}) comes from provider “{name2}”, which has no key: enter it, or choose another default model in Settings → Agents and models.", name=m['name'], name2=p['name']))
     return ""
 
@@ -205,11 +228,12 @@ def enable(c, by, pid, chosen):
     models = [m for m in models_with_provider(c) if m["provider_id"] != pid]
     for m in chosen[:40]:
         mid = str(m["id"])[:120]
-        apis = [a for a in m.get("apis") or [] if a in ("anthropic", "openai")] or (
-            ["anthropic"] if p["type"] == "anthropic" else ["openai"] if p["type"] == "openai" else ["anthropic", "openai"])
+        anthropic = p["type"] in ("anthropic", "subscription")
+        apis = ["anthropic"] if p["type"] == "subscription" else [a for a in m.get("apis") or [] if a in ("anthropic", "openai")] or (
+            ["anthropic"] if anthropic else ["openai"] if p["type"] == "openai" else ["anthropic", "openai"])
         entry = {"id": mid, "name": str(m.get("name") or mid)[:80], "provider_id": pid,
-                 "provider": "anthropic" if p["type"] == "anthropic" else "openai",
-                 "base_url": "" if p["type"] == "anthropic" else p["base_url"], "apis": apis}
+                 "provider": "anthropic" if anthropic else "openai",
+                 "base_url": "" if anthropic else p["base_url"], "apis": apis}
         limit = max_jobs(m.get("max_jobs"))
         if limit:
             entry["max_jobs"] = limit   # jobs using this model at the same time; absent: no limit
@@ -255,8 +279,10 @@ def fetch_models(c, pid, transport=None):
     if not p:
         raise Invalid(M("Unknown provider."))
     key = unseal(p.get("key", ""))
-    if p["type"] in ("anthropic", "openai") and not key:
+    if p["type"] in KEYED and not key:
         raise Invalid(M("First add this provider's API key."))
+    if p["type"] == "subscription":   # never asked to Anthropic with the token: Claude Code's aliases
+        return [{"id": i, "name": n} for i, n in SUBSCRIPTION_MODELS]
     try:
         with _client(p, key, transport) as h:
             r = h.get(_v1(p) + "/models", params={"limit": 200} if p["type"] == "anthropic" else None)
@@ -285,6 +311,8 @@ def probe(c, pid, model_id, transport=None):
     p = next((x for x in (provs or listing(c)) if x["id"] == pid), None)
     if not p:
         raise Invalid(M("Unknown provider."))
+    if p["type"] == "subscription":   # no call with the token: Claude Code speaks the Anthropic API
+        return {"anthropic": True, "openai": False}
     key = unseal(p.get("key", ""))
     tool = {"name": "read_file", "description": "Reads a file of the repo", "parameters": {
         "type": "object", "properties": {"path": {"type": "string"}}, "required": ["path"]}}
@@ -433,7 +461,10 @@ def price(model_id):
 
 def complete(model, system, prompt, max_tokens=1000, timeout=60, transport=None):
     """One request, no tools: (text, cost in $). `model` is what runtime() returns. A local model costs nothing, and its
-    thinking is switched off: a translation does not need it, and it would use up the answer."""
+    thinking is switched off: a translation does not need it, and it would use up the answer.
+    Never with a subscription model: its token only goes to the Claude Code program of a job."""
+    if is_subscription(model):
+        raise Invalid(M("A Claude subscription model only works through Claude Code, in a job."))
     key = model.get("key") or ""
     with httpx.Client(timeout=timeout, transport=transport or TRANSPORT) as h:
         if model.get("provider") == "anthropic":

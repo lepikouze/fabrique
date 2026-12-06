@@ -311,6 +311,8 @@ def to_check(j):
             out.append({"title": M("Existing tests modified"), "text": l["detail"] + M(": check that the change does not weaken or remove a test to make the checks pass.")})
         elif n == "size":
             out.append({"title": M("Large PR"), "text": l["detail"] + M(": beyond the limit, merging on its own is not allowed.")})
+        elif n == "secrets":
+            out.append({"title": M("Secret in the commits"), "text": l["detail"] + M(": the agent had one round to remove it and some remain. Open the Security line of the Evidence; if the secret is real, close the PR and revoke it (it is in the pushed branch).")})
         elif n == "opinion":
             out.append({"title": M("The agent is not confident"), "text": M("Read its interpretation and its assumptions in the job.")})
     for e in j.get("evidence") or []:

@@ -61,7 +61,8 @@ The path of a request, from its repo to the merge:
   protected paths labelled. The runner sends it; the dashboard still never touches the code.
 - **Security check on write**: every time the agent writes a file, a search for hard-coded secrets (Betterleaks) and
   for packages that do not exist or were only just published (a name made up by the model). The agent fixes it on the
-  spot; a report covering the whole job is added to the evidence, for information.
+  spot; a report covering the whole job is added to the evidence. A secret left in the commits gets one round of
+  fixes, then keeps the PR from merging on its own; known tokens never reach the PR text.
 - **Per-repo merge policies**, protected paths, maximum size, budget per job and per day, watchdog.
 - **Repo creation** on human approval, in the organisation chosen for each Git provider.
 - **Roles**: requester, reviewer, admin; OIDC sign-in.

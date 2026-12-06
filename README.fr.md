@@ -62,7 +62,8 @@ Le chemin d'une demande, de son repo au merge :
   chemins protégés signalés. C'est le runner qui l'envoie ; le dashboard ne touche toujours pas au code.
 - **Contrôle de sécurité à l'écriture** : à chaque fichier écrit par l'agent, recherche de secrets en dur (Betterleaks)
   et de paquets introuvables ou tout juste publiés (nom inventé par le modèle). L'agent corrige aussitôt ; un rapport
-  sur tout le job s'ajoute aux preuves, à titre d'information.
+  sur tout le job s'ajoute aux preuves. Un secret resté dans les commits donne une ronde de correction, puis empêche
+  le merge automatique ; les tokens connus n'arrivent jamais dans le texte de la PR.
 - **Politiques de merge par repo**, protected paths, taille maximale, budget par job et par jour, watchdog.
 - **Création de repos** sur validation humaine, dans l'organisation choisie pour chaque provider Git.
 - **Rôles** : requester, reviewer, admin ; connexion OIDC.

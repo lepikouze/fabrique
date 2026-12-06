@@ -72,7 +72,7 @@ def check(c, user, title, need, done_when, repo, harness="", model="", profile="
     if not ENABLED:
         return []
     rt = _model(c, repo, harness, model, profile)
-    if not rt:
+    if not rt or providers.is_subscription(rt):   # a subscription token only goes to Claude Code, in a job
         return []
     start, questions, cost, outcome = clock(), None, 0.0, "clear"
     prompt = (f"<request>\nTitle: {str(title)[:200]}\n\nNeed:\n{str(need)[:4000]}\n\nDone when:\n{str(done_when)[:1000] or '(not given)'}\n</request>")
