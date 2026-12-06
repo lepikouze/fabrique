@@ -166,7 +166,7 @@ FABRIQUE_DATA=./data FABRIQUE_DEMO=1 FABRIQUE_OPEN=1 .venv/bin/uvicorn app.main:
 | [Security](docs/security.md) | Trust model, isolation, accepted risks, audit results |
 | [Development](docs/development.md) | Code layout, tests, migrations, continuous integration |
 | [Changelog](CHANGELOG.md) | What was added or changed, version by version |
-| [Roadmap](ROADMAP.md) | What comes next, with its status: planned, under study, idea |
+| [Roadmap](ROADMAP.md) | What comes next, by horizon: ongoing, next, soon, later, idea |
 
 ## Project status
 

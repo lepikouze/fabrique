@@ -168,7 +168,7 @@ FABRIQUE_DATA=./data FABRIQUE_DEMO=1 FABRIQUE_OPEN=1 .venv/bin/uvicorn app.main:
 | [Sécurité](docs/security.md) | Modèle de confiance, isolation, ce qui est assumé, résultats d'audit |
 | [Développement](docs/development.md) | Structure du code, tests, migrations, intégration continue |
 | [Journal des changements](CHANGELOG.md) | Ce qui a été ajouté ou modifié, version par version |
-| [Feuille de route](ROADMAP.md) | Ce qui vient ensuite, avec son statut : prévu, à l'étude, idée |
+| [Feuille de route](ROADMAP.md) | Ce qui vient ensuite, par horizon : en continu, prochainement, bientôt, plus tard, idée |
 
 ## État du projet
 
